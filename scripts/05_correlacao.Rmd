@@ -1,0 +1,132 @@
+---
+title: "Questão 5 — Associação por ordenação"
+author: "Clauber Filho — A114341"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+lang: pt-PT
+---
+
+# Trabalho de Inferência Estatística
+
+**Probabilidade e Estatística II — Grupo 3, versão V03**  
+**Autor:** Clauber Filho  
+**Identificação:** A114341
+
+## Preparação dos dados
+
+O código abaixo lê as folhas do Excel e junta a amostra V03 aos dados pelo identificador do município.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+library(readxl)
+
+versao <- "V03"
+ficheiro <- "../dados/Base_PORDATA_Municipios_TG.xlsx"
+dados <- read_excel(ficheiro, sheet = "Dados")
+amostras <- read_excel(ficheiro, sheet = "Amostras")
+amostra_v03 <- amostras[amostras$versao == versao, ]
+dados_v03 <- merge(amostra_v03["id_municipio"], dados, by = "id_municipio")
+```
+
+```{r dados}
+head(dados_v03)
+```
+## Questão 5 — Associação por ordenação
+
+A pergunta é se municípios com maior ganho mensal tendem a ocupar posições mais altas ou mais baixas na ordenação da variação populacional. Primeiro descrevemos os valores e olhamos o gráfico; depois usamos os postos para avaliar se há uma tendência crescente ou decrescente.
+
+### Análise descritiva
+
+O resumo mostra os valores típicos e os extremos; o desvio-padrão descreve a dispersão de cada variável nas suas próprias unidades. Também identificamos valores repetidos, porque eles afetam a forma de calcular os postos.
+
+```{r descritiva}
+summary(
+  dados_v03[, c(
+    "ganho_mensal_2023_eur",
+    "variacao_pop_2021_2025_pct"
+  )]
+)
+
+variaveis <- dados_v03[, c(
+  "ganho_mensal_2023_eur",
+  "variacao_pop_2021_2025_pct"
+)]
+
+sapply(variaveis, sd)
+
+valores_empatados <- lapply(variaveis, function(x) {
+  frequencias <- table(x)
+  frequencias[frequencias > 1]
+})
+valores_empatados
+```
+
+Os desvios-padrão descrevem a dispersão de cada variável nas respetivas unidades. Os empates são relevantes para calcular os postos.
+
+### Representação gráfica
+
+Cada ponto representa um município. O gráfico ajuda a ver se os pontos tendem a subir ou descer juntos, mas não mede sozinho a força da associação.
+
+```{r grafico}
+plot(
+  dados_v03$ganho_mensal_2023_eur,
+  dados_v03$variacao_pop_2021_2025_pct,
+  xlab = "Ganho médio mensal em 2023 (€)",
+  ylab = "Variação populacional 2021–2025 (%)",
+  main = "Ganho mensal e variação populacional por município"
+)
+```
+
+### Hipóteses estatísticas
+
+**Spearman:** H₀: ρₛ = 0; H₁: ρₛ ≠ 0.  
+**Kendall:** H₀: τᵦ = 0; H₁: τᵦ ≠ 0.
+
+### Pressupostos
+
+As variáveis não são constantes, estão emparelhadas por município e assumimos independência entre municípios. Não é necessário assumir normalidade nem linearidade. Há empates na variação populacional, por isso usamos aproximação assintótica; Kendall considera os empates através de tau-b.
+
+```{r pressupostos}
+# Verificar valores em falta
+sapply(variaveis, function(x) anyNA(x))
+
+# Número de valores distintos em cada variável
+sapply(variaveis, function(x) length(unique(x)))
+```
+
+### Testes
+
+Escolhemos Spearman como principal porque a pergunta é sobre a ordenação dos municípios. Ele compara os postos das duas variáveis. Kendall serve como outra forma de olhar a mesma tendência, comparando pares de municípios. Como há empates, usamos a aproximação assintótica; `exact = FALSE` pede esse cálculo aproximado.
+
+```{r testes}
+resultado_spearman <- cor.test(
+  dados_v03$ganho_mensal_2023_eur,
+  dados_v03$variacao_pop_2021_2025_pct,
+  method = "spearman",
+  alternative = "two.sided",
+  exact = FALSE
+)
+resultado_spearman
+
+resultado_kendall <- cor.test(
+  dados_v03$ganho_mensal_2023_eur,
+  dados_v03$variacao_pop_2021_2025_pct,
+  method = "kendall",
+  alternative = "two.sided",
+  exact = FALSE,
+  continuity = FALSE
+)
+resultado_kendall
+```
+
+### Resultados e conclusão
+
+Spearman dá ρₛ = 0,492, p = 1,19 × 10⁻⁸. Kendall tau-b dá τᵦ = 0,337, p = 5,08 × 10⁻⁸. Ambos os valores-p são inferiores a 0,05; rejeitamos as hipóteses nulas de coeficiente igual a zero. Os coeficientes positivos indicam que municípios com maior ganho tendem a ocupar posições mais altas na ordenação da variação populacional.
+
+Os dois métodos usam a ordem dos municípios, mas resumem essa ordem de maneiras diferentes. Spearman dá um posto a cada município em cada variável e mede o quanto esses postos sobem ou descem juntos. Kendall olha os municípios aos pares: pergunta se, quando um município tem ganho maior que outro, também tem variação populacional maior (par concordante) ou menor (par discordante). Empates entram no ajuste tau-b. Por isso os valores 0,492 e 0,337 não precisam ser iguais nem são diretamente comparáveis; ambos mostram a mesma tendência positiva.
+
+Os valores-p testam se cada coeficiente é zero. Os dois são menores que 0,05, então rejeitamos as hipóteses de associação monotónica nula. Isso não é um teste geral de independência: não rejeitar correlação zero não provaria independência. Aqui os resultados dão evidência de associação monotónica positiva entre municípios; não demonstram causalidade.

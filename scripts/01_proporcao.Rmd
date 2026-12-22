@@ -1,0 +1,146 @@
+---
+title: "Questão 1 — Proporção de municípios"
+author: "Clauber Filho — A114341"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+lang: pt-PT
+---
+
+# Trabalho de Inferência Estatística
+
+**Probabilidade e Estatística II — Grupo 3, versão V03**  
+**Autor:** Clauber Filho  
+**Identificação:** A114341
+
+## Preparação dos dados
+
+O código abaixo lê as folhas do Excel e junta a amostra V03 aos dados pelo identificador do município.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+library(readxl)
+
+versao <- "V03"
+ficheiro <- "../dados/Base_PORDATA_Municipios_TG.xlsx"
+dados <- read_excel(ficheiro, sheet = "Dados")
+amostras <- read_excel(ficheiro, sheet = "Amostras")
+amostra_v03 <- amostras[amostras$versao == versao, ]
+dados_v03 <- merge(amostra_v03["id_municipio"], dados, by = "id_municipio")
+```
+
+```{r dados}
+head(dados_v03)
+```
+## Questão 1 — Proporção de municípios com ganho médio mensal ≥ 1 400 €
+
+A variável `ganho_1400` vale 1 quando o ganho médio mensal do município é ≥ 1 400 € e 0 quando é inferior. Primeiro contamos as duas categorias para ver o que aconteceu na amostra; a proporção de interesse é a fração de municípios na categoria 1.
+
+### Análise descritiva
+
+```{r descritiva}
+frequencias <- table(dados_v03$ganho_1400)
+frequencias
+
+proporcoes <- prop.table(frequencias)
+proporcoes
+```
+
+### Representação gráfica
+
+O gráfico mostra as contagens nas duas categorias e deixa visível o tamanho relativo dos grupos.
+
+```{r grafico}
+barplot(
+  frequencias,
+  names.arg = c("Ganho < 1 400 €", "Ganho ≥ 1 400 €"),
+  xlab = "Categoria de ganho médio mensal",
+  ylab = "Número de municípios",
+  main = "Municípios por categoria de ganho"
+)
+```
+
+### Hipóteses estatísticas
+
+- H₀: p = 0,5
+- H₁: p ≠ 0,5
+
+`p` representa a proporção de municípios cujo ganho médio mensal é ≥ 1 400 €.
+
+### Pressupostos
+
+A variável só pode assumir 0 ou 1, e assumimos que os municípios são observações independentes, conforme o modelo do exercício. As duas contas abaixo verificam se há observações esperadas suficientes para os métodos aproximados; o teste binomial exato não precisa dessa aproximação.
+
+```{r pressupostos}
+unique(dados_v03$ganho_1400)
+
+n <- length(dados_v03$ganho_1400)
+p0 <- 0.5
+n * p0
+n * (1 - p0)
+```
+
+### Testes
+
+Usamos três testes para comparar abordagens. O binomial exato é o principal porque conta sucessos numa variável com dois resultados e calcula o valor-p pela distribuição binomial. `prop.test` aproxima o teste da proporção pela distribuição qui-quadrado. O qui-quadrado de ajustamento compara as contagens observadas (0 e 1) com as esperadas sob 50%/50%. Neste caso, `prop.test` sem correção e o qui-quadrado dão o mesmo resultado porque são duas formas do mesmo teste aproximado para duas categorias.
+
+```{r testes}
+resultado_exato <- binom.test(
+  x = sum(dados_v03$ganho_1400 == 1),
+  n = length(dados_v03$ganho_1400),
+  p = 0.5,
+  alternative = "two.sided"
+)
+resultado_exato
+
+resultado_qui <- chisq.test(
+  x = frequencias,
+  p = c(0.5, 0.5)
+)
+resultado_qui
+
+resultado_prop <- prop.test(
+  x = sum(dados_v03$ganho_1400 == 1),
+  n = length(dados_v03$ganho_1400),
+  p = 0.5,
+  correct = FALSE
+)
+resultado_prop
+```
+
+### Estimativa e intervalos de confiança
+
+Calculamos a proporção observada como o número de municípios na categoria 1 dividido pelo total. Os três testes usam essa mesma proporção amostral, por isso a estimativa é sempre 9,17%; o que muda é como cada método calcula a incerteza e o valor-p.
+
+Apresentamos três intervalos para comparar métodos. Wald usa uma aproximação normal simples e tende a formar um intervalo simétrico em torno da proporção. Wilson usa um método score e costuma comportar-se melhor para proporções afastadas de 50%. Clopper–Pearson usa a distribuição binomial exata e tende a ser mais conservador. Os limites abaixo estão em percentagem; o primeiro é o limite inferior e o segundo, o superior.
+
+```{r estimativas}
+n <- length(dados_v03$ganho_1400)
+x <- sum(dados_v03$ganho_1400 == 1)
+proporcao <- x / n
+proporcao
+proporcao * 100
+
+# Intervalo de Wald
+erro_padrao <- sqrt(proporcao * (1 - proporcao) / n)
+z <- qnorm(0.975)
+ic_wald <- proporcao + c(-1, 1) * z * erro_padrao
+round(100 * ic_wald, 2)
+
+# Intervalo de Wilson
+ic_wilson <- prop.test(x, n, p = 0.5, correct = FALSE)$conf.int
+round(100 * ic_wilson, 2)
+
+# Intervalo exato de Clopper–Pearson
+ic_exato <- binom.test(x, n, p = 0.5)$conf.int
+round(100 * ic_exato, 2)
+```
+
+### Resultados e conclusão
+
+Foram analisados 120 municípios; 11 têm `ganho_1400 = 1`, correspondendo a 9,17%. O teste binomial exato dá p = 1,938 × 10⁻²¹. Como p < 0,05, rejeitamos H₀: a proporção é diferente de 50% e a estimativa observada indica que é menor.
+
+A estimativa também é igual nos três testes porque todos partem dos mesmos 11 municípios em 120. No resultado do binomial, “probabilidade de sucesso” é a estimativa 11/120 = 0,0917; não é a probabilidade de 0,5 que definimos em H₀. Os valores-p não são todos iguais: `prop.test` e o qui-quadrado dão aproximadamente 3,681 × 10⁻¹⁹; o binomial exato dá 1,938 × 10⁻²¹. A diferença aparece porque os dois primeiros usam uma aproximação, enquanto o binomial calcula a probabilidade diretamente pela distribuição binomial. Todos são muito menores que 0,05 e levam à mesma decisão. Os intervalos também são próximos, mas não iguais: Wald é aproximadamente [4,00%; 14,33%], Wilson [5,20%; 15,67%] e Clopper–Pearson [4,67%; 15,81%]. Wald usa uma aproximação normal simples; Wilson calcula o intervalo pelo método score; Clopper–Pearson usa a distribuição binomial exata. Os três ficam longe de 50%, em linha com o teste. A conclusão refere-se a municípios, não a residentes individuais, e não implica causalidade.
