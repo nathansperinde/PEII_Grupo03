@@ -1,0 +1,527 @@
+---
+title: "Trabalho de Inferência Estatística — Municípios Portugueses"
+subtitle: "Probabilidade e Estatística II — Grupo 3, versão V03"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    toc_float: true
+lang: pt-PT
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+# Preparação dos dados
+
+```{r preparacao}
+library(readxl)
+library(dplyr)
+
+versao <- "V03"
+ficheiro <- file.path("dados", "Base_PORDATA_Municipios_TG.xlsx")
+
+dados <- read_excel(ficheiro, sheet = "Dados")
+amostras <- read_excel(ficheiro, sheet = "Amostras")
+
+amostra_v03 <- amostras[amostras$versao == versao, ]
+
+dados_v03 <- merge(
+  amostra_v03["id_municipio"],
+  dados,
+  by = "id_municipio"
+)
+```
+
+```{r validacao}
+variaveis <- c(
+  "ganho_1400",
+  "idosos_25",
+  "variacao_pop_2021_2025_pct",
+  "sustentabilidade_2021",
+  "sustentabilidade_2025",
+  "ganho_mensal_2023_eur"
+)
+
+stopifnot(
+  nrow(dados) == 308,
+  nrow(amostra_v03) == 120,
+  nrow(dados_v03) == 120,
+  !anyDuplicated(dados$id_municipio),
+  !anyDuplicated(amostra_v03$id_municipio),
+  !anyDuplicated(dados_v03$id_municipio),
+  all(amostra_v03$id_municipio %in% dados$id_municipio),
+  !anyNA(dados_v03[variaveis])
+)
+
+head(dados_v03[c("id_municipio", variaveis)])
+```
+
+# Questão 1 — Proporção de municípios
+
+> Estime a proporção de municípios cujo ganho médio mensal é igual ou superior a 1 400 euros e apresente um intervalo de confiança de 95%. Teste se essa proporção difere de 50%. Utilize `ganho_1400`. Explique o significado do indicador e da unidade de análise.
+
+## Análise descritiva
+
+```{r q1-descritiva}
+frequencias_q1 <- table(dados_v03$ganho_1400)
+frequencias_q1
+
+prop.table(frequencias_q1)
+```
+
+## Representação gráfica
+
+```{r q1-grafico}
+barplot(
+  frequencias_q1,
+  names.arg = c("Ganho < 1 400 €", "Ganho ≥ 1 400 €"),
+  xlab = "Categoria de ganho médio mensal",
+  ylab = "Número de municípios",
+  main = "Municípios por categoria de ganho"
+)
+```
+
+## Pressupostos
+
+```{r q1-pressupostos}
+n_q1 <- length(dados_v03$ganho_1400)
+x_q1 <- sum(dados_v03$ganho_1400 == 1)
+p0_q1 <- 0.5
+
+unique(dados_v03$ganho_1400)
+
+n_q1 * p0_q1
+n_q1 * (1 - p0_q1)
+```
+
+## Testes
+
+```{r q1-testes}
+binomial_q1 <- binom.test(
+  x = x_q1,
+  n = n_q1,
+  p = p0_q1,
+  alternative = "two.sided",
+  conf.level = 0.95
+)
+binomial_q1
+
+qui_quadrado_q1 <- chisq.test(
+  x = frequencias_q1,
+  p = c(1 - p0_q1, p0_q1)
+)
+qui_quadrado_q1
+
+proporcao_q1 <- prop.test(
+  x = x_q1,
+  n = n_q1,
+  p = p0_q1,
+  alternative = "two.sided",
+  conf.level = 0.95,
+  correct = FALSE
+)
+proporcao_q1
+```
+
+## Estimativa e intervalos de confiança
+
+```{r q1-intervalos}
+estimativa_q1 <- x_q1 / n_q1
+erro_padrao_q1 <- sqrt(estimativa_q1 * (1 - estimativa_q1) / n_q1)
+
+ic_wald_q1 <- estimativa_q1 + c(-1, 1) * qnorm(0.975) * erro_padrao_q1
+ic_wilson_q1 <- proporcao_q1$conf.int
+ic_exato_q1 <- binomial_q1$conf.int
+
+round(100 * estimativa_q1, 2)
+
+intervalos_q1 <- rbind(
+  "Wald" = ic_wald_q1,
+  "Wilson" = ic_wilson_q1,
+  "Clopper-Pearson" = ic_exato_q1
+)
+colnames(intervalos_q1) <- c("Limite inferior (%)", "Limite superior (%)")
+round(100 * intervalos_q1, 2)
+```
+
+# Questão 2 — Comparação de médias
+
+> Compare a variação populacional de 2021 a 2025 entre os municípios com pelo menos 25% de residentes com 65 ou mais anos e os restantes municípios. Estime a diferença entre as médias, tomando o primeiro grupo menos o segundo, e apresente um intervalo de confiança de 95%. Teste se as médias diferem. Avalie os pressupostos sem impor igualdade de variâncias. Utilize `variacao_pop_2021_2025_pct` e `idosos_25`.
+
+## Preparação
+
+```{r q2-preparacao}
+dados_q2 <- data.frame(
+  grupo = factor(
+    dados_v03$idosos_25,
+    levels = c(1, 0),
+    labels = c("Idosos >= 25%", "Idosos < 25%")
+  ),
+  variacao_pop = dados_v03$variacao_pop_2021_2025_pct
+)
+
+grupo1_q2 <- dados_q2$variacao_pop[dados_q2$grupo == "Idosos >= 25%"]
+grupo2_q2 <- dados_q2$variacao_pop[dados_q2$grupo == "Idosos < 25%"]
+```
+
+## Análise descritiva
+
+```{r q2-descritiva}
+tabela_q2 <- dados_q2 %>%
+  group_by(grupo) %>%
+  summarise(
+    N = n(),
+    Media = mean(variacao_pop),
+    Mediana = median(variacao_pop),
+    SD = sd(variacao_pop),
+    Minimo = min(variacao_pop),
+    Q1 = quantile(variacao_pop, 0.25),
+    Q3 = quantile(variacao_pop, 0.75),
+    Maximo = max(variacao_pop),
+    AIQ = IQR(variacao_pop)
+  )
+tabela_q2
+
+diferenca_medias_q2 <- mean(grupo1_q2) - mean(grupo2_q2)
+diferenca_medias_q2
+```
+
+## Representação gráfica
+
+```{r q2-boxplot}
+boxplot(
+  variacao_pop ~ grupo,
+  data = dados_q2,
+  main = "Variação populacional por grupo",
+  xlab = "Grupo",
+  ylab = "Variação populacional (%)",
+  col = c("lightblue", "lightgreen")
+)
+```
+
+```{r q2-histogramas}
+classes_q2 <- hist(dados_q2$variacao_pop, plot = FALSE)$breaks
+
+par(mfrow = c(1, 2))
+
+hist(
+  grupo1_q2,
+  breaks = classes_q2,
+  freq = FALSE,
+  main = "Idosos >= 25%",
+  xlab = "Variação populacional (%)",
+  ylab = "Densidade",
+  col = "lightblue"
+)
+
+hist(
+  grupo2_q2,
+  breaks = classes_q2,
+  freq = FALSE,
+  main = "Idosos < 25%",
+  xlab = "Variação populacional (%)",
+  ylab = "Densidade",
+  col = "lightgreen"
+)
+```
+
+## Pressupostos
+
+```{r q2-qqplots}
+par(mfrow = c(1, 2))
+
+qqnorm(grupo1_q2, main = "Idosos >= 25%")
+qqline(grupo1_q2, col = "red")
+
+qqnorm(grupo2_q2, main = "Idosos < 25%")
+qqline(grupo2_q2, col = "red")
+```
+
+```{r q2-normalidade}
+shapiro1_q2 <- shapiro.test(grupo1_q2)
+shapiro1_q2
+
+shapiro2_q2 <- shapiro.test(grupo2_q2)
+shapiro2_q2
+```
+
+## Testes
+
+```{r q2-testes}
+welch_q2 <- t.test(
+  grupo1_q2,
+  grupo2_q2,
+  alternative = "two.sided",
+  var.equal = FALSE,
+  conf.level = 0.95
+)
+welch_q2
+
+mann_whitney_q2 <- wilcox.test(
+  grupo1_q2,
+  grupo2_q2,
+  alternative = "two.sided",
+  exact = FALSE,
+  correct = FALSE
+)
+mann_whitney_q2
+```
+
+# Questão 3 — Mudança entre 2021 e 2025
+
+> Avalie se ocorreu uma mudança sistemática no rácio de sustentabilidade potencial entre 2021 e 2025. Calcule a diferença 2025 menos 2021 para cada município. Descreva a distribuição das diferenças e avalie se houve um deslocamento de localização com um método baseado em postos, sem assumir normalidade. Utilize `sustentabilidade_2021` e `sustentabilidade_2025`.
+
+## Preparação
+
+```{r q3-preparacao}
+dados_q3 <- dados_v03[c(
+  "id_municipio",
+  "sustentabilidade_2021",
+  "sustentabilidade_2025"
+)]
+
+dados_q3$diferenca <- round(
+  dados_q3$sustentabilidade_2025 - dados_q3$sustentabilidade_2021,
+  2
+)
+```
+
+## Análise descritiva
+
+```{r q3-descritiva}
+tabela_q3 <- dados_q3 %>%
+  select(-id_municipio) %>%
+  stack() %>%
+  group_by(variavel = ind) %>%
+  summarise(
+    N = n(),
+    Media = mean(values),
+    Mediana = median(values),
+    SD = sd(values),
+    Minimo = min(values),
+    Q1 = quantile(values, 0.25),
+    Q3 = quantile(values, 0.75),
+    Maximo = max(values),
+    AIQ = IQR(values)
+  )
+tabela_q3
+
+frequencias_q3 <- table(
+  factor(
+    sign(dados_q3$diferenca),
+    levels = c(-1, 0, 1),
+    labels = c("Diminuição", "Sem alteração", "Aumento")
+  )
+)
+
+cbind(
+  Frequencia = frequencias_q3,
+  Percentagem = round(100 * prop.table(frequencias_q3), 2)
+)
+```
+
+## Representação gráfica
+
+```{r q3-boxplot}
+boxplot(
+  dados_q3$diferenca,
+  main = "Diferenças no rácio de sustentabilidade",
+  ylab = "Diferença no rácio (2025 - 2021)",
+  col = "lightblue"
+)
+```
+
+```{r q3-histograma}
+hist(
+  dados_q3$diferenca,
+  main = "Distribuição das diferenças",
+  xlab = "Diferença no rácio (2025 - 2021)",
+  ylab = "Frequência",
+  col = "lightblue"
+)
+```
+
+## Pressupostos
+
+```{r q3-normalidade}
+shapiro_q3 <- shapiro.test(dados_q3$diferenca)
+shapiro_q3
+
+qqnorm(dados_q3$diferenca, main = "Q-Q Plot das diferenças")
+qqline(dados_q3$diferenca, col = "red")
+```
+
+```{r q3-simetria}
+quantile(dados_q3$diferenca, c(0.10, 0.25, 0.50, 0.75, 0.90))
+```
+
+```{r q3-empates}
+nao_nulas_q3 <- dados_q3$diferenca[dados_q3$diferenca != 0]
+
+data.frame(
+  Diferencas_nulas = sum(dados_q3$diferenca == 0),
+  Diferencas_nao_nulas = length(nao_nulas_q3),
+  Existem_empates = any(duplicated(abs(nao_nulas_q3)))
+)
+```
+
+## Teste
+
+```{r q3-teste}
+wilcoxon_q3 <- wilcox.test(
+  dados_q3$diferenca,
+  mu = 0,
+  alternative = "two.sided",
+  exact = FALSE,
+  correct = FALSE
+)
+wilcoxon_q3
+```
+
+# Questão 4 — Associação entre categorias
+
+> Avalie se ter ganho médio mensal igual ou superior a 1 400 euros está associado à presença de pelo menos 25% de residentes com 65 ou mais anos. Tenha em conta que os dois indicadores se referem a anos diferentes. Utilize `ganho_1400` e `idosos_25`.
+
+## Preparação
+
+```{r q4-preparacao}
+ganho_q4 <- factor(
+  dados_v03$ganho_1400,
+  levels = c(0, 1),
+  labels = c("Ganho < 1 400 €", "Ganho ≥ 1 400 €")
+)
+
+idosos_q4 <- factor(
+  dados_v03$idosos_25,
+  levels = c(0, 1),
+  labels = c("Idosos < 25%", "Idosos ≥ 25%")
+)
+
+tabela_q4 <- table(Ganho = ganho_q4, Idosos = idosos_q4)
+condicionais_q4 <- 100 * prop.table(tabela_q4, margin = 2)
+```
+
+## Análise descritiva
+
+```{r q4-descritiva}
+knitr::kable(
+  tabela_q4,
+  caption = "Contagem de municípios por categoria"
+)
+
+knitr::kable(
+  round(100 * prop.table(tabela_q4), 1),
+  caption = "Percentagem do total de municípios (%)"
+)
+
+knitr::kable(
+  round(condicionais_q4, 1),
+  caption = "Ganho mensal dentro de cada grupo de idosos (%)"
+)
+```
+
+## Representação gráfica
+
+```{r q4-grafico}
+barplot(
+  condicionais_q4,
+  beside = TRUE,
+  ylim = c(0, 100),
+  xlab = "Categoria de residentes idosos",
+  ylab = "Municípios em cada categoria de ganho (%)",
+  main = "Ganho mensal por categoria de residentes idosos",
+  legend.text = rownames(tabela_q4),
+  args.legend = list(x = "topright", bty = "n")
+)
+```
+
+## Pressupostos
+
+```{r q4-pressupostos}
+qui_quadrado_q4 <- chisq.test(tabela_q4, correct = FALSE)
+
+qui_quadrado_q4$expected
+mean(qui_quadrado_q4$expected < 5)
+```
+
+## Testes
+
+```{r q4-testes}
+qui_quadrado_q4
+
+fisher_q4 <- fisher.test(
+  tabela_q4,
+  alternative = "two.sided",
+  conf.level = 0.95
+)
+fisher_q4
+```
+
+# Questão 5 — Associação por ordenação
+
+> Os municípios com maior ganho médio mensal tendem a ocupar posições mais elevadas ou mais baixas na ordenação pela variação populacional? Apresente um gráfico de dispersão. Use os postos das observações para avaliar a direção e a intensidade da associação e testar a ausência de associação monótona. Utilize `ganho_mensal_2023_eur` e `variacao_pop_2021_2025_pct`.
+
+## Preparação
+
+```{r q5-preparacao}
+dados_q5 <- dados_v03[c(
+  "ganho_mensal_2023_eur",
+  "variacao_pop_2021_2025_pct"
+)]
+```
+
+## Análise descritiva
+
+```{r q5-descritiva}
+summary(dados_q5)
+sapply(dados_q5, sd)
+```
+
+## Representação gráfica
+
+```{r q5-grafico}
+plot(
+  dados_q5$ganho_mensal_2023_eur,
+  dados_q5$variacao_pop_2021_2025_pct,
+  xlab = "Ganho médio mensal em 2023 (€)",
+  ylab = "Variação populacional 2021–2025 (%)",
+  main = "Ganho mensal e variação populacional por município"
+)
+```
+
+## Pressupostos
+
+```{r q5-pressupostos}
+sapply(dados_q5, anyNA)
+sapply(dados_q5, function(x) length(unique(x)))
+
+lapply(dados_q5, function(x) {
+  frequencias <- table(x)
+  frequencias[frequencias > 1]
+})
+```
+
+## Testes
+
+```{r q5-testes}
+spearman_q5 <- cor.test(
+  dados_q5$ganho_mensal_2023_eur,
+  dados_q5$variacao_pop_2021_2025_pct,
+  method = "spearman",
+  alternative = "two.sided",
+  exact = FALSE
+)
+spearman_q5
+
+kendall_q5 <- cor.test(
+  dados_q5$ganho_mensal_2023_eur,
+  dados_q5$variacao_pop_2021_2025_pct,
+  method = "kendall",
+  alternative = "two.sided",
+  exact = FALSE,
+  continuity = FALSE
+)
+kendall_q5
+```
